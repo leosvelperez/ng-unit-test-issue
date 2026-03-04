@@ -1,0 +1,2 @@
+patchedDependencies:
+  '@angular/build': patches/@angular__build.patch

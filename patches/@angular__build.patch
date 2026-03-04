@@ -1,0 +1,25 @@
+diff --git a/src/builders/unit-test/builder.js b/src/builders/unit-test/builder.js
+index 21e273e011de9651a06370bcf03b82c29ee15067..cbcbdd51cfd5dc2607f3f9c678c0e6657ca38805 100755
+--- a/src/builders/unit-test/builder.js
++++ b/src/builders/unit-test/builder.js
+@@ -366,9 +366,19 @@ async function transformNgPackagrOptions(context, options, projectRoot) {
+         throw new Error(`Could not read ng-package.json at ${ngPackagePath}: ${e.message}`);
+     }
+     const lib = ngPackageJson['lib'] || {};
+-    const styleIncludePaths = lib['styleIncludePaths'] || [];
++    const ngPackageDir = node_path_1.default.dirname(ngPackagePath);
++    const rawStyleIncludePaths = lib['styleIncludePaths'] || [];
++    const styleIncludePaths = rawStyleIncludePaths
++        .map((p) => node_path_1.default.isAbsolute(p) ? p : node_path_1.default.resolve(ngPackageDir, p));
+     const assets = ngPackageJson['assets'] || [];
+     const inlineStyleLanguage = ngPackageJson['inlineStyleLanguage'];
++    const wrongPaths = rawStyleIncludePaths
++        .map((p) => node_path_1.default.resolve(context.workspaceRoot, p));
++    context.logger.info(`[patch] ngPackagePath: ${ngPackagePath}`);
++    context.logger.info(`[patch] workspaceRoot: ${context.workspaceRoot}`);
++    context.logger.info(`[patch] raw styleIncludePaths from ng-package.json: ${JSON.stringify(rawStyleIncludePaths)}`);
++    context.logger.info(`[patch] BUG — resolved relative to workspaceRoot: ${JSON.stringify(wrongPaths)}`);
++    context.logger.info(`[patch] FIX — resolved relative to ng-package.json dir: ${JSON.stringify(styleIncludePaths)}`);
+     return {
+         stylePreprocessorOptions: styleIncludePaths.length
+             ? { includePaths: styleIncludePaths }
