@@ -1,0 +1,17 @@
+@use 'typography';
+@use 'colors';
+
+:host {
+  display: block;
+  color: colors.$text;
+  background: colors.$background;
+}
+
+.heading {
+  @include typography.heading;
+  color: colors.$primary;
+}
+
+.body {
+  @include typography.body-text;
+}

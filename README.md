@@ -1,59 +1,78 @@
-# NgUnitTestIssue
+# `@angular/build:unit-test` incorrectly resolves `styleIncludePaths` from `ng-package.json`
 
-This project was generated using [Angular CLI](https://github.com/angular/angular-cli) version 21.2.0.
+## Setup
 
-## Development server
+- `ui-kit` library with shared SCSS partials in `projects/ui-kit/styles/`
+- `lib1` library with a component that uses `@use 'typography'` and `@use 'colors'` from ui-kit
+- `lib1/ng-package.json` configures `styleIncludePaths: ["../ui-kit/styles"]` to resolve those imports
 
-To start a local development server, run:
-
-```bash
-ng serve
-```
-
-Once the server is running, open your browser and navigate to `http://localhost:4200/`. The application will automatically reload whenever you modify any of the source files.
-
-## Code scaffolding
-
-Angular CLI includes powerful code scaffolding tools. To generate a new component, run:
+## Reproduce
 
 ```bash
-ng generate component component-name
+pnpm install
+
+# Build succeeds — ng-packagr reads styleIncludePaths correctly
+ng build lib1
+
+# Test fails — unit-test builder resolves styleIncludePaths relative to the wrong base
+ng test lib1
+# Error: Can't find stylesheet to import.
+#   @use 'typography';
 ```
 
-For a complete list of available schematics (such as `components`, `directives`, or `pipes`), run:
+## Root cause
 
-```bash
-ng generate --help
+ng-packagr resolves `styleIncludePaths` relative to the `ng-package.json` directory ([source](https://github.com/angular/angular-cli/blob/main/packages/ng-packagr/src/lib/ng-package/entry-point/entry-point.ts)):
+
+```js
+// ng-packagr/src/lib/ng-package/entry-point/entry-point.js
+get styleIncludePaths() {
+    const includePaths = this.$get('lib.styleIncludePaths') || [];
+    return includePaths.map(includePath =>
+        path.isAbsolute(includePath) ? includePath : path.resolve(this.basePath, includePath)
+    );
+}
 ```
 
-## Building
+The `unit-test` builder's `transformNgPackagrOptions` reads the same paths but passes them through **without resolving** ([source](https://github.com/angular/angular-cli/blob/main/packages/angular/build/src/builders/unit-test/builder.ts)):
 
-To build the project run:
-
-```bash
-ng build
+```js
+// @angular/build/src/builders/unit-test/builder.js
+const styleIncludePaths = lib['styleIncludePaths'] || [];
+return {
+  stylePreprocessorOptions: styleIncludePaths.length
+    ? { includePaths: styleIncludePaths } // raw, unresolved paths
+    : undefined,
+};
 ```
 
-This will compile your project and store the build artifacts in the `dist/` directory. By default, the production build optimizes your application for performance and speed.
+Downstream, `createStylesheetBundleOptions` resolves them relative to the **workspace root**:
 
-## Running unit tests
-
-To execute unit tests with the [Vitest](https://vitest.dev/) test runner, use the following command:
-
-```bash
-ng test
+```js
+// @angular/build/src/tools/esbuild/stylesheets/bundle-options.js
+const includePaths = options.includePaths?.map((includePath) =>
+  path.resolve(options.workspaceRoot, includePath),
+);
 ```
 
-## Running end-to-end tests
+### Example
 
-For end-to-end (e2e) testing, run:
+Given `styleIncludePaths: ["../ui-kit/styles"]` in `projects/lib1/ng-package.json`, with workspace root `/workspace`:
 
-```bash
-ng e2e
+| Builder            | Resolves relative to                               | Result                                           |
+| ------------------ | -------------------------------------------------- | ------------------------------------------------ |
+| ng-packagr (build) | `ng-package.json` dir (`/workspace/projects/lib1`) | `/workspace/projects/ui-kit/styles`              |
+| unit-test          | workspace root (`/workspace`)                      | `/workspace/../ui-kit/styles` = `/ui-kit/styles` |
+
+### Fix
+
+`transformNgPackagrOptions` should resolve paths relative to the `ng-package.json` directory before returning them, matching ng-packagr's behavior:
+
+```js
+const ngPackageDir = path.dirname(ngPackagePath);
+const styleIncludePaths = (lib['styleIncludePaths'] || []).map((p) =>
+  path.isAbsolute(p) ? p : path.resolve(ngPackageDir, p),
+);
 ```
 
-Angular CLI does not come with an end-to-end testing framework by default. You can choose one that suits your needs.
-
-## Additional Resources
-
-For more information on using the Angular CLI, including detailed command references, visit the [Angular CLI Overview and Command Reference](https://angular.dev/tools/cli) page.
+See the [`fix/patch-style-include-paths`](../../tree/fix/patch-style-include-paths) branch for a pnpm patch that applies this fix with diagnostic logging.
